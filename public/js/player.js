@@ -117,7 +117,7 @@ function questionScreen() {
   const q = game.question;
   $app.innerHTML = `
     <p class="qsmall">${esc(q.text)}</p>
-    <div class="opts full">${q.options
+    <div class="opts full${q.options.length === 2 ? " two" : ""}">${q.options
       .map((o, i) => `<button class="opt c${i}" data-i="${i}"><span class="shape">${SHAPES[i]}</span><span>${esc(o)}</span></button>`)
       .join("")}</div>`;
   $app.querySelectorAll("button.opt").forEach(
