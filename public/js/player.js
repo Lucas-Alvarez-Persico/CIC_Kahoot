@@ -1,31 +1,28 @@
-import { connect, isLocal } from "./backend.js";
-import { EVENT_TITLE } from "./config.js";
-import { SHAPES, esc, fmt, setPill, localBanner } from "./ui.js";
+import { connectGame } from "./live.js";
+import { EVENT_TITLE, SHAPES, esc, fmt, setPill } from "./ui.js";
 
 const $app = document.getElementById("app");
-const SESSION_KEY = "cicquiz-player-game";
-localBanner(isLocal);
-
+const SESSION_KEY = "cicquiz-player";
 const DOTS = `<div class="dots"><span></span><span></span><span></span></div>`;
 
-let api;
-try {
-  api = await connect();
-} catch (e) {
-  console.error(e);
-  $app.innerHTML = `<div class="center"><h2>No se pudo conectar</h2><p class="muted">Revisá tu conexión y recargá la página.</p></div>`;
-  throw e;
+// Identificador de este dispositivo (sobrevive a recargar la página).
+let pid = sessionStorage.getItem("cicquiz-pid");
+if (!pid) {
+  pid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
+  sessionStorage.setItem("cicquiz-pid", pid);
 }
 
-let code = null;
+let conn = null;
+let session = null; // { code, name }
 let game = null;
 let me = null;
-let answers = {};
-let sending = false;
+let pending = null; // respuesta enviada que el servidor todavía no confirmó
+let lastKey = "";
 
 /* ------------------------------------------------------------ ingreso */
 function joinForm(prefill = "", error = "") {
   setPill("");
+  lastKey = "";
   $app.innerHTML = `
     <form class="center" id="join" autocomplete="off">
       <span class="eyebrow">${esc(EVENT_TITLE)}</span>
@@ -40,57 +37,52 @@ function joinForm(prefill = "", error = "") {
   const $code = document.getElementById("code");
   const $name = document.getElementById("name");
   (prefill ? $name : $code).focus();
-  document.getElementById("join").onsubmit = async (ev) => {
+  document.getElementById("join").onsubmit = (ev) => {
     ev.preventDefault();
-    const c = $code.value.trim();
+    const code = $code.value.trim();
     const name = $name.value.trim().replace(/\s+/g, " ").slice(0, 20);
     const err = document.getElementById("err");
-    if (!/^\d{4}$/.test(c)) return (err.textContent = "El código tiene 4 números.");
+    if (!/^\d{4}$/.test(code)) return (err.textContent = "El código tiene 4 números.");
     if (!name) return (err.textContent = "Escribí tu nombre.");
-    ev.submitter && (ev.submitter.disabled = true);
-    try {
-      const g = await api.getGame(c);
-      if (!g) throw new Error("No encontramos esa partida. Revisá el código.");
-      if (g.state === "end") throw new Error("Esa partida ya terminó.");
-      const existing = await api.getPlayer(c, api.uid);
-      if (!existing) await api.joinGame(c, name);
-      enter(c);
-    } catch (e) {
-      err.textContent = e.message || "No se pudo entrar.";
-      ev.submitter && (ev.submitter.disabled = false);
-    }
+    $app.innerHTML = `<div class="center">${DOTS}</div>`;
+    enter({ code, name });
   };
 }
 
-function enter(c) {
-  code = c;
-  sessionStorage.setItem(SESSION_KEY, c);
-  answers = JSON.parse(sessionStorage.getItem(`cicquiz-ans-${c}`) || "{}");
-  api.watchGame(c, (g) => {
-    game = g;
-    render();
-  });
-  api.watchPlayer(c, api.uid, (p) => {
-    me = p;
-    render();
+function enter(s) {
+  session = s;
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
+  conn?.close();
+  conn = connectGame(s.code, { role: "player", pid }, {
+    onState: (msg) => {
+      game = msg.game;
+      me = msg.me;
+      if (!me) {
+        if (game.state === "end") return leave("Esa partida ya terminó.");
+        return conn.send({ t: "join", name: s.name });
+      }
+      if (me.answered != null || game.state !== "question") pending = null;
+      render();
+    },
+    onError: () => leave("No encontramos esa partida. Revisá el código."),
   });
 }
 
+function leave(error) {
+  conn?.close();
+  conn = null;
+  sessionStorage.removeItem(SESSION_KEY);
+  joinForm(session?.code || "", error);
+}
+
 /* ------------------------------------------------------------ pantallas */
-let lastKey = "";
 function render() {
-  if (!game || !me) {
-    if (game === null && code) {
-      $app.innerHTML = `<div class="center"><h2>La partida ya no existe</h2></div>`;
-    }
-    return;
-  }
   setPill(`${me.name} · ${fmt(me.score)} pts`);
-  const key = JSON.stringify([game.state, game.qIndex, me.last?.q, answers[game.qIndex]]);
+  const answered = me.answered ?? pending;
+  const key = JSON.stringify([game.state, game.qIndex, me.last?.q, answered]);
   if (key === lastKey) return;
   lastKey = key;
 
-  const q = game.qIndex;
   switch (game.state) {
     case "lobby":
       return screen(`
@@ -99,21 +91,16 @@ function render() {
         <p class="muted">Mirá la pantalla, en un ratito arrancamos.</p>${DOTS}`);
 
     case "question":
-      if (answers[q] != null) return answeredScreen(answers[q]);
-      return questionScreen();
-
-    case "closed":
-      return screen(`<h1 style="font-size:44px">¡Tiempo!</h1><p class="muted">Calculando puntajes…</p>${DOTS}`);
+      return answered != null ? answeredScreen(answered) : questionScreen();
 
     case "reveal":
     case "ranking":
-      if (me.last?.q !== q) return screen(`<p class="muted">Calculando puntajes…</p>${DOTS}`);
-      return resultScreen();
+      return me.last?.q === game.qIndex ? resultScreen() : screen(`<p class="muted">Calculando puntajes…</p>${DOTS}`);
 
     case "end":
       return screen(`
         <span class="eyebrow">Terminó el juego</span>
-        <h1 style="font-size:40px">${me.rank === 1 ? "¡Ganaste! 🏆" : me.rank <= 3 ? "¡Podio! 🎉" : "¡Gracias por jugar!"}</h1>
+        <h1 style="font-size:40px">${me.rank === 1 ? "¡Ganaste! 🏆" : me.rank && me.rank <= 3 ? "¡Podio! 🎉" : "¡Gracias por jugar!"}</h1>
         <div class="card stack" style="align-items:center">
           <span class="muted">Quedaste en el puesto</span>
           <span class="stat">#${me.rank ?? "–"}</span>
@@ -131,37 +118,19 @@ function questionScreen() {
   $app.innerHTML = `
     <p class="qsmall">${esc(q.text)}</p>
     <div class="opts full">${q.options
-      .map(
-        (o, i) => `<button class="opt c${i}" data-i="${i}"><span class="shape">${SHAPES[i]}</span><span>${esc(o)}</span></button>`
-      )
+      .map((o, i) => `<button class="opt c${i}" data-i="${i}"><span class="shape">${SHAPES[i]}</span><span>${esc(o)}</span></button>`)
       .join("")}</div>`;
-  $app.querySelectorAll("button.opt").forEach((b) => (b.onclick = () => answer(Number(b.dataset.i))));
-}
-
-async function answer(choice) {
-  if (sending) return;
-  sending = true;
-  const q = game.qIndex;
-  $app.querySelectorAll("button.opt").forEach((b) => {
-    b.disabled = true;
-    if (Number(b.dataset.i) !== choice) b.classList.add("dim");
-  });
-  try {
-    await api.submitAnswer(code, q, choice);
-    answers[q] = choice;
-  } catch (e) {
-    console.warn(e);
-    answers[q] = -1; // llegó tarde o ya había respondido
-  }
-  sessionStorage.setItem(`cicquiz-ans-${code}`, JSON.stringify(answers));
-  sending = false;
-  render();
+  $app.querySelectorAll("button.opt").forEach(
+    (b) =>
+      (b.onclick = () => {
+        pending = Number(b.dataset.i);
+        conn.send({ t: "answer", q: game.qIndex, choice: pending });
+        render();
+      })
+  );
 }
 
 function answeredScreen(choice) {
-  if (choice < 0) {
-    return screen(`<h1 style="font-size:36px">Uy, se terminó el tiempo</h1><p class="muted">Esperá la próxima pregunta.</p>`);
-  }
   screen(`
     <div class="big-shape c${choice}">${SHAPES[choice]}</div>
     <h1 style="font-size:36px">¡Respuesta enviada!</h1>
@@ -189,16 +158,7 @@ function resultScreen() {
 }
 
 /* ------------------------------------------------------------ arranque */
-const params = new URLSearchParams(location.search);
-const urlCode = params.get("code") || "";
-const savedCode = sessionStorage.getItem(SESSION_KEY);
-
-async function boot() {
-  const c = savedCode || urlCode;
-  if (c) {
-    const [g, p] = await Promise.all([api.getGame(c), api.getPlayer(c, api.uid)]).catch(() => []);
-    if (g && p && g.state !== "end") return enter(c);
-  }
-  joinForm(urlCode);
-}
-boot();
+const urlCode = new URLSearchParams(location.search).get("code") || "";
+const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+if (saved && (!urlCode || urlCode === saved.code)) enter(saved);
+else joinForm(urlCode);

@@ -1,8 +1,11 @@
-// Listado de preguntas. Cada una tiene:
+// Listado de preguntas. Vive en el servidor: los celulares nunca reciben cuál es la correcta
+// hasta que se cierra la pregunta.
 //   text:    la pregunta
-//   options: exactamente 4 opciones (o 2, para verdadero/falso)
+//   options: 4 opciones (o 2, para verdadero/falso)
 //   correct: índice de la opción correcta (0 = la primera)
 //   seconds: (opcional) tiempo propio para esa pregunta
+export const SECONDS_PER_QUESTION = 20;
+
 export const QUESTIONS = [
   {
     text: "¿Qué es la Sala Snoezelen?",

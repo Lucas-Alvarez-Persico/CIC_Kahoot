@@ -1,45 +1,35 @@
 # Quiz Equipo CIC
 
 Quiz en vivo estilo Kahoot. Hay una pantalla para el presentador, que se proyecta, y los jugadores responden desde el celular.
+Corre entero en Cloudflare: un Worker sirve las páginas y un Durable Object por partida guarda el estado
+y mantiene a todos conectados en vivo.
 
-- **Jugadores:** `https://TU-PROYECTO.web.app/` (escanean el QR o entran el código de 4 números)
-- **Presentador:** `https://TU-PROYECTO.web.app/host.html`
+- **Jugadores:** `https://cic-kahoot.TU-CUENTA.workers.dev/` (escanean el QR o entran el código de 4 números)
+- **Presentador:** `https://cic-kahoot.TU-CUENTA.workers.dev/host`
+
+## Publicarlo (una sola vez)
+
+1. Creá una cuenta gratis en <https://dash.cloudflare.com/sign-up>.
+2. En el panel, andá a **Workers & Pages → Create → Import a repository**.
+3. Conectá GitHub y elegí el repo **CIC_Kahoot**.
+4. Dejá todo como viene y tocá **Deploy**.
+
+A partir de ahí, cada vez que se suba un cambio a `main`, Cloudflare lo vuelve a publicar solo.
 
 ## Cambiar las preguntas
 
-Editá `public/js/questions.js`. Cada pregunta lleva un texto, 4 opciones y el índice de la correcta (0 = la primera).
-El tiempo por pregunta está en `public/js/config.js` (`SECONDS_PER_QUESTION`).
+Editá `src/questions.js`. Cada pregunta lleva un texto, 4 opciones y el índice de la correcta (0 = la primera).
+El tiempo por pregunta está arriba de todo en ese archivo (`SECONDS_PER_QUESTION`).
+Las respuestas correctas quedan solo en el servidor: los celulares no las pueden ver.
 
-## Publicarlo en Firebase (una sola vez, unos 15 minutos)
-
-1. Entrá a <https://console.firebase.google.com> y elegí **Crear un proyecto**. Google Analytics no hace falta.
-2. **Agregá una app web** con el ícono `</>`. Copiá el objeto `firebaseConfig` que te muestra
-   y pegalo en `public/js/config.js`, en lugar del que está vacío.
-3. Andá a **Compilación → Authentication → Comenzar → Método de acceso** y habilitá **Anónimo**.
-4. Andá a **Compilación → Firestore Database → Crear base de datos**. Elegí el modo de producción
-   y la ubicación `southamerica-east1` (San Pablo).
-5. En la terminal, dentro de esta carpeta:
-
-   ```bash
-   npm install -g firebase-tools
-   firebase login
-   firebase use --add        # elegí el proyecto que creaste
-   firebase deploy           # sube la página y las reglas de seguridad
-   ```
-
-6. Abrí `https://TU-PROYECTO.web.app/host.html` en la compu que va al proyector y tocá **Crear partida**.
-
-Cuando cambies preguntas, volvé a correr `firebase deploy`.
-
-## Probar sin Firebase
-
-Mientras `projectId` esté vacío en `config.js`, la app funciona en **modo prueba local**:
+## Probarlo en la compu
 
 ```bash
-python3 -m http.server 5173 --directory public
+npm install
+npm run dev
 ```
 
-Abrí `http://localhost:5173/host.html` en una pestaña y `http://localhost:5173/` en otras, para simular jugadores.
+Abrí `http://localhost:8787/host` en una pestaña y `http://localhost:8787/` en otras, para simular jugadores.
 
 ## Cómo se juega
 
@@ -47,19 +37,18 @@ Abrí `http://localhost:5173/host.html` en una pestaña y `http://localhost:5173
 - La pregunta se cierra sola cuando se termina el tiempo o cuando respondieron todos. **Cerrar ya** la corta antes.
 - Si el presentador recarga la página, aparece **Retomar partida**. Si un jugador recarga, vuelve a entrar solo.
 
-## Límites del plan gratuito (Spark)
+## Capacidad
 
-Para 100 personas sobra. Una partida de 20 preguntas usa unas 15.000 lecturas
-y 4.000 escrituras, y el límite diario es de 50.000 lecturas y 20.000 escrituras.
-Si hacés muchos ensayos el mismo día con mucha gente, podés llegar al tope.
+Lo probé con 100 jugadores simulados respondiendo a la vez. El plan gratuito de Cloudflare
+alcanza de sobra para una partida de este tamaño.
 
 ## Archivos
 
 | Archivo | Qué es |
 |---|---|
-| `public/index.html`, `js/player.js` | Pantalla del jugador (celular) |
-| `public/host.html`, `js/host.js` | Pantalla del presentador (proyector) |
-| `public/js/questions.js` | Las preguntas |
-| `public/js/config.js` | Configuración de Firebase y tiempo por pregunta |
-| `public/js/backend.js` | Conexión con Firestore (o modo local) |
-| `firestore.rules` | Reglas de seguridad: una respuesta por persona, solo con la pregunta abierta, y puntajes que escribe solo el presentador |
+| `src/questions.js` | Las preguntas |
+| `src/worker.js` | Servidor: crea partidas, recibe respuestas, calcula puntajes |
+| `public/index.html`, `public/js/player.js` | Pantalla del jugador (celular) |
+| `public/host.html`, `public/js/host.js` | Pantalla del presentador (proyector) |
+| `public/js/live.js` | Conexión en vivo con reconexión automática |
+| `wrangler.jsonc` | Configuración de Cloudflare |

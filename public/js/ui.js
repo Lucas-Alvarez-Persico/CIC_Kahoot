@@ -1,3 +1,4 @@
+export const EVENT_TITLE = "Quiz Equipo CIC";
 export const SHAPES = ["▲", "◆", "●", "■"];
 
 export const esc = (s) =>
@@ -8,14 +9,6 @@ export const fmt = (n) => Number(n || 0).toLocaleString("es-AR");
 export function setPill(text) {
   const el = document.getElementById("who");
   if (el) el.textContent = text || "";
-}
-
-export function localBanner(isLocal) {
-  if (!isLocal) return;
-  const b = document.createElement("div");
-  b.className = "local-banner";
-  b.textContent = "Modo prueba local: abrí varias pestañas en esta compu para simular jugadores.";
-  document.body.prepend(b);
 }
 
 export function leaderboard(top = [], limit = 5) {
